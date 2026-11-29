@@ -1,91 +1,144 @@
-"""Airflow DAG to clean crawl_staging/crawl_failures tables and prune old response_body data."""
+"""Airflow DAG to check crawl_staging cleanup readiness and trigger Dataform crawl_cleanup workflow."""
 
 from datetime import datetime
+import logging
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 from airflow import DAG
-from airflow.decorators import task
-from airflow.operators.python import ShortCircuitOperator, get_current_context
+from airflow.operators.python import ShortCircuitOperator
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
+from airflow.providers.google.cloud.operators.dataform import (
+    DataformCreateCompilationResultOperator,
+    DataformCreateWorkflowInvocationOperator,
+)
+from airflow.providers.google.cloud.sensors.dataform import DataformWorkflowInvocationStateSensor
+from google.cloud import bigquery
+from google.cloud.dataform_v1beta1 import WorkflowInvocation
 
 # Ensure DAG directory is in sys.path for Composer environment
 sys.path.append(str(Path(__file__).parent))
 
-from common.config import DEFAULT_DAG_ARGS, PROJECT_ID, build_bq_labels
-from common.crawl_cleanup import (
-    CRAWL_STAGING_TABLES,
-    DEFAULT_RESPONSE_BODY_RETENTION_MONTHS,
-    DEFAULT_STAGING_RETENTION_DAYS,
-    check_crawl_staging_cleanup_readiness,
-    clean_old_response_bodies,
-    truncate_crawl_staging_table,
+from common.config import (
+    DATAFORM_REGION,
+    DATAFORM_RELEASE_CONFIG,
+    DATAFORM_REPOSITORY,
+    DEFAULT_DAG_ARGS,
+    PROJECT_ID,
+    build_bq_labels,
 )
 
+logger = logging.getLogger(__name__)
 
-def check_cleanup_readiness_callable(**context: Any) -> bool:
-    """Short-circuit unless at least one staging table is ready or stale-unverified."""
+STAGING_RETENTION_DAYS = 7
+
+CRAWL_STAGING_CLEANUP_READINESS_QUERY = f"""
+SELECT COUNT(1) > 0 AS should_run_cleanup
+FROM `{PROJECT_ID}.crawl_staging.INFORMATION_SCHEMA.PARTITIONS`
+WHERE table_name IN ('pages', 'requests', 'parsed_css')
+  AND total_rows > 0
+  AND last_modified_time <= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {STAGING_RETENTION_DAYS} DAY);
+"""
+
+
+def check_cleanup_readiness(**context: Any) -> bool:
+    """Short-circuit unless any crawl_staging partition is at least STAGING_RETENTION_DAYS old."""
+    logger.info("Checking if crawl_staging cleanup is ready to run...")
     hook = BigQueryHook(gcp_conn_id="google_cloud_default", use_legacy_sql=False)
     client = hook.get_client(project_id=PROJECT_ID, location="US")
-    return check_crawl_staging_cleanup_readiness(
-        project_id=PROJECT_ID,
-        retention_days=DEFAULT_STAGING_RETENTION_DAYS,
-        client=client,
-        labels=build_bq_labels(context),
+
+    job_config = bigquery.QueryJobConfig(labels=build_bq_labels(context))
+    query_job = client.query(
+        CRAWL_STAGING_CLEANUP_READINESS_QUERY,
+        job_config=job_config,
     )
+    results = list(query_job.result())
+
+    if not results:
+        logger.info("No rows returned from cleanup readiness query. Short-circuiting.")
+        return False
+
+    should_run = bool(results[0].get("should_run_cleanup", False))
+    logger.info("crawl_staging cleanup readiness evaluated to: %s", should_run)
+    return should_run
 
 
 with DAG(
     dag_id="crawl_staging_cleanup",
     default_args=DEFAULT_DAG_ARGS,
     description=(
-        f"Verifies crawl_staging copies, truncates crawl_failures/crawl_staging {DEFAULT_STAGING_RETENTION_DAYS} days after crawl "
-        f"finish, and nulls out crawl.requests.response_body older than {DEFAULT_RESPONSE_BODY_RETENTION_MONTHS} months"
+        "Checks crawl_staging cleanup readiness and executes Dataform crawl_cleanup workflow"
     ),
     # 4th Tuesday falls on 22nd-28th (+ 4 days = up to 26th-31st or 1st-4th in shorter months)
     schedule_interval="0 18 1-4,22-31 * *",
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,
-    tags=["crawl", "cleanup"],
+    tags=["dataform", "crawl", "cleanup"],
 ) as dag:
-    check_cleanup_readiness = ShortCircuitOperator(
+    check_cleanup_readiness_task = ShortCircuitOperator(
         task_id="check_crawl_staging_cleanup_readiness",
-        python_callable=check_cleanup_readiness_callable,
+        python_callable=check_cleanup_readiness,
     )
 
-    @task
-    def cleanup_crawl_staging_table(table_name: str) -> Dict[str, Any]:
-        """Re-verify staging copy invariants and truncate crawl_failures and crawl_staging."""
-        context = get_current_context()
-        hook = BigQueryHook(gcp_conn_id="google_cloud_default", use_legacy_sql=False)
-        client = hook.get_client(project_id=PROJECT_ID, location="US")
-        return truncate_crawl_staging_table(
-            project_id=PROJECT_ID,
-            table_name=table_name,
-            retention_days=DEFAULT_STAGING_RETENTION_DAYS,
-            client=client,
-            labels=build_bq_labels(context),
-        )
+    create_compilation_result = DataformCreateCompilationResultOperator(
+        task_id="create_compilation_result",
+        project_id=PROJECT_ID,
+        region=DATAFORM_REGION,
+        repository_id=DATAFORM_REPOSITORY,
+        compilation_result={
+            "release_config": (
+                f"projects/{PROJECT_ID}/locations/{DATAFORM_REGION}"
+                f"/repositories/{DATAFORM_REPOSITORY}/releaseConfigs/{DATAFORM_RELEASE_CONFIG}"
+            )
+        },
+    )
 
-    cleanup_tasks = [
-        cleanup_crawl_staging_table.override(
-            task_id=f"cleanup_crawl_staging_{table_name}"
-        )(table_name)
-        for table_name in CRAWL_STAGING_TABLES
-    ]
+    trigger_dataform_workflow = DataformCreateWorkflowInvocationOperator(
+        task_id="trigger_dataform_workflow",
+        project_id=PROJECT_ID,
+        region=DATAFORM_REGION,
+        repository_id=DATAFORM_REPOSITORY,
+        asynchronous=True,
+        retries=0,
+        workflow_invocation={
+            "compilation_result": (
+                "{{ task_instance.xcom_pull('create_compilation_result')['name'] "
+                "if task_instance.xcom_pull('create_compilation_result') is mapping "
+                "else task_instance.xcom_pull('create_compilation_result') }}"
+            ),
+            "invocation_config": {
+                "included_tags": ["crawl_cleanup"],
+                "fully_refresh_incremental_tables_enabled": False,
+                "transitive_dependencies_included": False,
+                "transitive_dependents_included": False,
+            },
+        },
+    )
 
-    @task
-    def cleanup_old_response_bodies() -> Dict[str, Any]:
-        """Null out crawl.requests.response_body on partitions older than the retention window."""
-        context = get_current_context()
-        hook = BigQueryHook(gcp_conn_id="google_cloud_default", use_legacy_sql=False)
-        client = hook.get_client(project_id=PROJECT_ID, location="US")
-        return clean_old_response_bodies(
-            project_id=PROJECT_ID,
-            retention_months=DEFAULT_RESPONSE_BODY_RETENTION_MONTHS,
-            client=client,
-            labels=build_bq_labels(context),
-        )
+    wait_for_dataform_workflow = DataformWorkflowInvocationStateSensor(
+        task_id="wait_for_dataform_workflow",
+        project_id=PROJECT_ID,
+        region=DATAFORM_REGION,
+        repository_id=DATAFORM_REPOSITORY,
+        workflow_invocation_id=(
+            "{{ (task_instance.xcom_pull('trigger_dataform_workflow')['name'] "
+            "if task_instance.xcom_pull('trigger_dataform_workflow') is mapping "
+            "else task_instance.xcom_pull('trigger_dataform_workflow')).split('/')[-1] }}"
+        ),
+        expected_statuses={WorkflowInvocation.State.SUCCEEDED},
+        failure_statuses={
+            WorkflowInvocation.State.FAILED,
+            WorkflowInvocation.State.CANCELLED,
+        },
+        poke_interval=60,
+        timeout=3600,
+        mode="reschedule",
+    )
 
-    check_cleanup_readiness >> [*cleanup_tasks, cleanup_old_response_bodies()]
+    (
+        check_cleanup_readiness_task
+        >> create_compilation_result
+        >> trigger_dataform_workflow
+        >> wait_for_dataform_workflow
+    )

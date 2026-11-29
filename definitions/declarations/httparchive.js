@@ -6,12 +6,14 @@
   })
 )
 
-// Crawl tables copied from crawl_staging via Airflow DAG (crawl_complete)
-;['pages', 'requests', 'parsed_css'].forEach((table) =>
-  declare({
-    schema: 'crawl',
-    name: table
-  })
+// Crawl tables across production, staging, and failures datasets
+;['crawl', 'crawl_staging', 'crawl_failures'].forEach((schema) =>
+  ['pages', 'requests', 'parsed_css'].forEach((table) =>
+    declare({
+      schema,
+      name: table
+    })
+  )
 )
 
 // Public Suffix List synced via Airflow DAG (crawl_complete)
@@ -25,7 +27,6 @@ ALTER PROJECT httparchive SET OPTIONS (
   \`region-US.default_sql_dialect_option\` = 'only_google_sql',
   \`region-US.default_query_optimizer_options\` = 'adaptive=on',
   \`region-US.query_runtime\` = 'advanced',
-  \`region-US.enable_reservation_based_fairness\` = 'true',
-  \`region-US.preflight_fluid_autoscaling_reservations\` = ['pipeline', 'interactive']
+  \`region-US.enable_reservation_based_fairness\` = 'true'
 );
 `)
