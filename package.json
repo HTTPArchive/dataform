@@ -8,16 +8,16 @@
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
-    "@dataform/core": "3.1.2",
+    "@dataform/core": "3.1.7",
     "@masthead-data/dataform-package": "0.2.0"
   },
   "devDependencies": {
-    "eslint": "10.13.0",
+    "eslint": "10.15.0",
     "@eslint/js": "10.0.1",
-    "globals": "17.13.0",
-    "markdownlint-cli": "0.50.0",
-    "prettier": "^3.9.10",
-    "@dataform/cli": "3.1.2"
+    "globals": "17.14.0",
+    "markdownlint-cli": "0.50.1",
+    "prettier": "^3.10.1",
+    "@dataform/cli": "3.1.7"
   },
   "prettier": {
     "semi": false,
