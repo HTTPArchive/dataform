@@ -1,7 +1,9 @@
 const RESPONSE_BODY_RETENTION_MONTHS = 18
 
-operate('cleanup_crawl_requests_response_body')
-  .tags(['crawl_cleanup'])
+operate('cleanup_crawl_requests_response_body', {
+  disabled: true
+})
+  //.tags(['crawl_cleanup'])
   .queries(
     (ctx) => `
 DECLARE cutoff_date DATE DEFAULT DATE_SUB(
