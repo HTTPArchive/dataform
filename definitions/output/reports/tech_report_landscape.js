@@ -6,7 +6,7 @@ publish('tech_report_landscape', {
   type: 'table',
   tags: ['crux_ready'],
   description:
-    'Technology landscape dataset (>=1,000 origins) with priority-based category group, all groups, and implies/requires edges exported to GCS'
+    'Technology landscape dataset (>=1,000 origins) with priority-based category group, all groups, mobile CWV pass rates, and implies/requires edges exported to GCS'
 })
   .query(
     (ctx) => `
@@ -119,6 +119,24 @@ requires_clean AS (
     ON target = valid.technology
   WHERE target != a.technology
   GROUP BY a.technology
+),
+
+cwv_current AS (
+  SELECT
+    technology,
+    ROUND(MAX(IF(v.name = 'overall', SAFE_DIVIDE(v.mobile.good_number, v.mobile.tested) * 100, NULL)), 1) AS cwv,
+    ROUND(MAX(IF(v.name = 'LCP', SAFE_DIVIDE(v.mobile.good_number, v.mobile.tested) * 100, NULL)), 1) AS lcp,
+    ROUND(MAX(IF(v.name = 'INP', SAFE_DIVIDE(v.mobile.good_number, v.mobile.tested) * 100, NULL)), 1) AS inp,
+    ROUND(MAX(IF(v.name = 'CLS', SAFE_DIVIDE(v.mobile.good_number, v.mobile.tested) * 100, NULL)), 1) AS cls
+  FROM ${ctx.ref('reports', 'tech_report_core_web_vitals')}
+  CROSS JOIN UNNEST(vitals) AS v
+  WHERE
+    date = '${pastMonth}'
+    AND geo = 'ALL'
+    AND rank = 'ALL'
+    AND version = 'ALL'
+    AND technology != 'ALL'
+  GROUP BY technology
 )
 
 SELECT
@@ -126,11 +144,17 @@ SELECT
   a.technology,
   a.origins,
   ROUND(SAFE_DIVIDE(a.origins - a.prev_origins, NULLIF(a.prev_origins, 0)) * 100, 1) AS mom_pct,
+  cwv.cwv,
+  cwv.lcp,
+  cwv.inp,
+  cwv.cls,
   a.\`group\`,
   a.\`groups\`,
   COALESCE(i.implies, []) AS implies,
   COALESCE(r.requires, []) AS requires
 FROM active_raw AS a
+LEFT JOIN cwv_current AS cwv
+  USING (technology)
 LEFT JOIN implies_clean AS i
   USING (technology)
 LEFT JOIN requires_clean AS r
