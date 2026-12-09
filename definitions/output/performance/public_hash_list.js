@@ -2,7 +2,7 @@ publish('public_hash_list', {
   type: 'table',
   schema: 'performance',
   description: `Identifies web resources (scripts, CSS, fonts, WASM) whose SHA-256 body hash appears across >=100 independent sites in the HTTP Archive monthly crawl.
-Resources whose uncompressed body is smaller than 1 KiB are excluded: empty stubs and tiny config snippets gain nothing from a shared cache.
+Resources whose uncompressed body is smaller than 4 KiB are excluded: empty stubs and tiny config snippets gain nothing from a shared cache.
 A site is the registrable domain (eTLD+1) of the embedding page, computed with the full Public Suffix List (ICANN and private sections), so city1.example.com and city2.example.com count as the single site example.com, while alice.github.io and bob.github.io count as two sites.
 The >=100-sites threshold is the k-anonymity privacy gate: a resource that widespread cannot serve as a cross-site identifier.
 Traffic-weighted score: each hash is scored by SUM(100000 / min_rank) across sites, where min_rank is the CrUX popularity bucket of the site's most popular embedding page (1 000 = top 1K sites -> 100 pts; 1 000 000 = top 1M -> 0.1 pt). This lifts hashes carried by high-traffic pages to the top of the list.
@@ -44,7 +44,7 @@ request_pages AS (
     AND type IN ('script', 'css', 'font', 'wasm')
     AND SAFE.STRING(summary.method) = 'GET'
     -- Tiny bodies (empty stubs, tiny config snippets) gain nothing from a shared cache.
-    AND SAFE.INT64(payload._objectSizeUncompressed) >= 1024
+    AND SAFE.INT64(payload._objectSizeUncompressed) >= 4096
     AND NET.HOST(page) IS NOT NULL
   GROUP BY
     body_hash,
