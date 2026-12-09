@@ -2,12 +2,12 @@ publish('public_hash_list', {
   type: 'table',
   schema: 'performance',
   description: `Identifies web resources (scripts, CSS, fonts, WASM) whose SHA-256 body hash appears across >=100 independent sites in the HTTP Archive monthly crawl.
+Resources whose uncompressed body is smaller than 4 KiB are excluded: empty stubs and tiny config snippets gain nothing from a shared cache.
 A site is the registrable domain (eTLD+1) of the embedding page, computed with the full Public Suffix List (ICANN and private sections), so city1.example.com and city2.example.com count as the single site example.com, while alice.github.io and bob.github.io count as two sites.
 The >=100-sites threshold is the k-anonymity privacy gate: a resource that widespread cannot serve as a cross-site identifier.
 Traffic-weighted score: each hash is scored by SUM(100000 / min_rank) across sites, where min_rank is the CrUX popularity bucket of the site's most popular embedding page (1 000 = top 1K sites -> 100 pts; 1 000 000 = top 1M -> 0.1 pt). This lifts hashes carried by high-traffic pages to the top of the list.
-Results are published as a world-readable Google Sheet: https://docs.google.com/spreadsheets/d/1Cw4wguQ0X4xMqZlTRYlo6OHQaUr7UVYlFZaIQkXK2Jw/edit?usp=sharing
-The CSV export used by http-archive.js: https://docs.google.com/spreadsheets/d/e/2PACX-1vTOcTespiVHDRLIq16_3GsnnvJmut00x0fzWTLXSWBNya6Go_1kBrGoVJvxb8gEaP_L9FfKmXy3-kF-/pub?output=csv
-Repo: https://github.com/tomayac/public-hash-list`,
+Results are published as CSV, which http-archive.js fetches: https://cdn.httparchive.org/v1/static/reports/public_hash_list.csv
+Repo: https://github.com/WICG/cross-origin-storage/tree/main/public-hash-list/implementation`,
   columns: {
     body_hash: 'SHA-256 body hash of the resource from WebPageTest payload',
     type: 'Simplified type of the resource (script, css, font, wasm)',
@@ -43,6 +43,8 @@ request_pages AS (
     AND SAFE.STRING(payload._body_hash) IS NOT NULL
     AND type IN ('script', 'css', 'font', 'wasm')
     AND SAFE.STRING(summary.method) = 'GET'
+    -- Tiny bodies (empty stubs, tiny config snippets) gain nothing from a shared cache.
+    AND SAFE.INT64(payload._objectSizeUncompressed) >= 4096
     AND NET.HOST(page) IS NOT NULL
   GROUP BY
     body_hash,
