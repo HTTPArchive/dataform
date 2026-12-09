@@ -16,6 +16,15 @@ CRAWL_COMPLETE_SUBSCRIPTION = Variable.get(
     "CRAWL_COMPLETE_SUBSCRIPTION", default_var="airflow-crawl-complete"
 )
 
+# Cloud Run export job and Cloud CDN defaults
+BIGQUERY_EXPORT_JOB = Variable.get("BIGQUERY_EXPORT_JOB", default_var="bigquery-export")
+BIGQUERY_EXPORT_REGION = Variable.get("BIGQUERY_EXPORT_REGION", default_var="us-central1")
+CDN_URL_MAP = Variable.get("CDN_URL_MAP", default_var="httparchive-load-balancer")
+CDN_HOST = Variable.get("CDN_HOST", default_var="cdn.httparchive.org")
+REPORT_API_CACHE_SETTLE_SECONDS = int(
+    Variable.get("REPORT_API_CACHE_SETTLE_SECONDS", default_var="310")
+)
+
 DEFAULT_DAG_ARGS = {
     "owner": "httparchive",
     "depends_on_past": False,

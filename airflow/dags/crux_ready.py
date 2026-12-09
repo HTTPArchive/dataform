@@ -6,25 +6,32 @@ import sys
 from pathlib import Path
 from typing import Any
 from airflow import DAG
-from airflow.operators.python import ShortCircuitOperator
+from airflow.operators.python import PythonOperator, ShortCircuitOperator
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.google.cloud.operators.dataform import (
     DataformCreateCompilationResultOperator,
     DataformCreateWorkflowInvocationOperator,
 )
 from airflow.providers.google.cloud.sensors.dataform import DataformWorkflowInvocationStateSensor
+from airflow.sensors.python import PythonSensor
 from google.cloud import bigquery
 from google.cloud.dataform_v1beta1 import WorkflowInvocation
 
 # Ensure DAG directory is in sys.path for Composer environment
 sys.path.append(str(Path(__file__).parent))
 
+from common.cdn_cache import invalidate_cdn_cache, wait_for_bigquery_exports_sensor
 from common.config import (
+    BIGQUERY_EXPORT_JOB,
+    BIGQUERY_EXPORT_REGION,
+    CDN_HOST,
+    CDN_URL_MAP,
     DATAFORM_REGION,
     DATAFORM_RELEASE_CONFIG,
     DATAFORM_REPOSITORY,
     DEFAULT_DAG_ARGS,
     PROJECT_ID,
+    REPORT_API_CACHE_SETTLE_SECONDS,
     build_bq_labels,
 )
 
@@ -154,9 +161,37 @@ with DAG(
         mode="reschedule",
     )
 
+    # 5. Wait for asynchronous bigquery-export Cloud Run Jobs and report-api in-memory caches
+    wait_for_bigquery_exports = PythonSensor(
+        task_id="wait_for_bigquery_exports",
+        python_callable=wait_for_bigquery_exports_sensor,
+        op_kwargs={
+            "project_id": PROJECT_ID,
+            "region": BIGQUERY_EXPORT_REGION,
+            "job_name": BIGQUERY_EXPORT_JOB,
+            "settle_seconds": REPORT_API_CACHE_SETTLE_SECONDS,
+        },
+        poke_interval=60,
+        timeout=3600,
+        mode="reschedule",
+    )
+
+    # 6. Purge Cloud CDN cache so fresh data is served immediately
+    purge_cdn_cache = PythonOperator(
+        task_id="purge_cdn_cache",
+        python_callable=invalidate_cdn_cache,
+        op_kwargs={
+            "project_id": PROJECT_ID,
+            "url_map": CDN_URL_MAP,
+            "host": CDN_HOST,
+        },
+    )
+
     (
         check_crux_condition
         >> create_compilation_result
         >> trigger_dataform_workflow
         >> wait_for_dataform_workflow
+        >> wait_for_bigquery_exports
+        >> purge_cdn_cache
     )
