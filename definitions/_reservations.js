@@ -8,7 +8,8 @@ const RESERVATION_CONFIG = [
       'httparchive.blink_features.usage',
       'httparchive.reports.html_elements_popularity',
       'httparchive.sample_data.pages_10k',
-      'httparchive.wappalyzer.tech_detections'
+      'httparchive.wappalyzer.tech_detections',
+      'httparchive.reports.tech_report_landscape'
     ]
   }
 ]
