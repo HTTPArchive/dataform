@@ -17,7 +17,7 @@
     "globals": "17.14.0",
     "markdownlint-cli": "0.50.1",
     "prettier": "^3.10.1",
-    "@dataform/cli": "3.1.7"
+    "@dataform/cli": "3.2.1"
   },
   "prettier": {
     "semi": false,
