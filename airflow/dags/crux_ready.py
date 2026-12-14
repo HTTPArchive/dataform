@@ -5,15 +5,19 @@ import logging
 import sys
 from pathlib import Path
 from typing import Any
-from airflow import DAG
-from airflow.operators.python import PythonOperator, ShortCircuitOperator
+try:
+    from airflow.sdk import DAG
+except ImportError:
+    from airflow import DAG
+
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.google.cloud.operators.dataform import (
     DataformCreateCompilationResultOperator,
     DataformCreateWorkflowInvocationOperator,
 )
 from airflow.providers.google.cloud.sensors.dataform import DataformWorkflowInvocationStateSensor
-from airflow.sensors.python import PythonSensor
+from airflow.providers.standard.operators.python import PythonOperator, ShortCircuitOperator
+from airflow.providers.standard.sensors.python import PythonSensor
 from google.cloud import bigquery
 from google.cloud.dataform_v1beta1 import WorkflowInvocation
 
@@ -88,7 +92,7 @@ with DAG(
     dag_id="crux_ready",
     default_args=DEFAULT_DAG_ARGS,
     description="Polls CrUX partition availability and executes Dataform crux_ready and crux_ready_reports",
-    schedule_interval="0 8,12,16 8-14 * *",
+    schedule="0 8,12,16 8-14 * *",
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,

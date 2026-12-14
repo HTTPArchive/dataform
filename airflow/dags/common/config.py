@@ -3,26 +3,37 @@
 from datetime import timedelta
 import os
 from typing import Any, Dict, Mapping, Optional
-from airflow.models import Variable
+
+try:
+    from airflow.sdk import Variable as _AirflowVariable
+
+    def _get_var(key: str, default: str) -> str:
+        return str(_AirflowVariable.get(key, default=default))
+except ImportError:
+    from airflow.models import Variable as _AirflowVariable
+
+    def _get_var(key: str, default: str) -> str:
+        return str(_AirflowVariable.get(key, default_var=default))
+
 
 # GCP & Dataform defaults (can be overridden via Airflow Variables or environment variables)
-PROJECT_ID = Variable.get("GCP_PROJECT", default_var=os.environ.get("GCP_PROJECT", "httparchive"))
-DATAFORM_REGION = Variable.get("DATAFORM_REGION", default_var="us-central1")
-DATAFORM_REPOSITORY = Variable.get("DATAFORM_REPOSITORY", default_var="crawl-data")
-DATAFORM_RELEASE_CONFIG = Variable.get("DATAFORM_RELEASE_CONFIG", default_var="production")
+PROJECT_ID = _get_var("GCP_PROJECT", os.environ.get("GCP_PROJECT", "httparchive"))
+DATAFORM_REGION = _get_var("DATAFORM_REGION", "us-central1")
+DATAFORM_REPOSITORY = _get_var("DATAFORM_REPOSITORY", "crawl-data")
+DATAFORM_RELEASE_CONFIG = _get_var("DATAFORM_RELEASE_CONFIG", "production")
 
 # Pub/Sub defaults
-CRAWL_COMPLETE_SUBSCRIPTION = Variable.get(
-    "CRAWL_COMPLETE_SUBSCRIPTION", default_var="airflow-crawl-complete"
+CRAWL_COMPLETE_SUBSCRIPTION = _get_var(
+    "CRAWL_COMPLETE_SUBSCRIPTION", "airflow-crawl-complete"
 )
 
 # Cloud Run export job and Cloud CDN defaults
-BIGQUERY_EXPORT_JOB = Variable.get("BIGQUERY_EXPORT_JOB", default_var="bigquery-export")
-BIGQUERY_EXPORT_REGION = Variable.get("BIGQUERY_EXPORT_REGION", default_var="us-central1")
-CDN_URL_MAP = Variable.get("CDN_URL_MAP", default_var="httparchive-load-balancer")
-CDN_HOST = Variable.get("CDN_HOST", default_var="cdn.httparchive.org")
+BIGQUERY_EXPORT_JOB = _get_var("BIGQUERY_EXPORT_JOB", "bigquery-export")
+BIGQUERY_EXPORT_REGION = _get_var("BIGQUERY_EXPORT_REGION", "us-central1")
+CDN_URL_MAP = _get_var("CDN_URL_MAP", "httparchive-load-balancer")
+CDN_HOST = _get_var("CDN_HOST", "cdn.httparchive.org")
 REPORT_API_CACHE_SETTLE_SECONDS = int(
-    Variable.get("REPORT_API_CACHE_SETTLE_SECONDS", default_var="310")
+    _get_var("REPORT_API_CACHE_SETTLE_SECONDS", "310")
 )
 
 DEFAULT_DAG_ARGS = {
@@ -40,7 +51,7 @@ def build_bq_labels(
     existing_labels: Optional[Dict[str, str]] = None,
 ) -> Dict[str, str]:
     """Build BigQuery job labels matching Airflow DAG and task identifiers."""
-    ti = context["task_instance"]
+    ti = context.get("task_instance") or context["ti"]
     return {
         **(existing_labels or {}),
         "airflow-dag": ti.dag_id.lower(),

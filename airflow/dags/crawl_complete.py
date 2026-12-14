@@ -5,9 +5,18 @@ import logging
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
-from airflow import DAG
-from airflow.decorators import task
-from airflow.operators.python import PythonOperator, ShortCircuitOperator, get_current_context
+try:
+    from airflow.sdk import DAG, get_current_context, task
+except ImportError:
+    from airflow import DAG
+    from airflow.decorators import task
+    from airflow.operators.python import get_current_context
+
+from airflow.providers.standard.operators.python import (
+    PythonOperator,
+    ShortCircuitOperator,
+)
+from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.google.cloud.operators.dataform import (
     DataformCreateCompilationResultOperator,
@@ -15,7 +24,6 @@ from airflow.providers.google.cloud.operators.dataform import (
 )
 from airflow.providers.google.cloud.sensors.dataform import DataformWorkflowInvocationStateSensor
 from airflow.providers.google.cloud.sensors.pubsub import PubSubPullSensor
-from airflow.sensors.python import PythonSensor
 from google.cloud import bigquery
 from google.cloud.dataform_v1beta1 import WorkflowInvocation
 
@@ -97,7 +105,7 @@ with DAG(
     default_args=DEFAULT_DAG_ARGS,
     # Crawl starts on 2nd Tuesday (~8th-14th) and runs ~1 week, finishing around 3rd Tuesday (~15th-21st) +/- 3-4 days
     # Checks hourly during the expected readiness window
-    schedule_interval="0 * 12-25 * *",
+    schedule="0 * 12-25 * *",
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,
@@ -110,7 +118,7 @@ with DAG(
         subscription=CRAWL_COMPLETE_SUBSCRIPTION,
         max_messages=1,
         ack_messages=True,
-        deferrable=True,
+        deferrable=False,
         poke_interval=60,
         timeout=3600,
         mode="reschedule",
