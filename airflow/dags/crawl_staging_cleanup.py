@@ -5,10 +5,7 @@ import logging
 import sys
 from pathlib import Path
 from typing import Any
-try:
-    from airflow.sdk import DAG
-except ImportError:
-    from airflow import DAG
+from airflow.sdk import DAG
 
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.google.cloud.operators.dataform import (

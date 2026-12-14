@@ -5,12 +5,7 @@ import logging
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
-try:
-    from airflow.sdk import DAG, get_current_context, task
-except ImportError:
-    from airflow import DAG
-    from airflow.decorators import task
-    from airflow.operators.python import get_current_context
+from airflow.sdk import DAG, get_current_context, task
 
 from airflow.providers.standard.operators.python import (
     PythonOperator,

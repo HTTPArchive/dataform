@@ -3,37 +3,26 @@
 from datetime import timedelta
 import os
 from typing import Any, Dict, Mapping, Optional
-
-try:
-    from airflow.sdk import Variable as _AirflowVariable
-
-    def _get_var(key: str, default: str) -> str:
-        return str(_AirflowVariable.get(key, default=default))
-except ImportError:
-    from airflow.models import Variable as _AirflowVariable
-
-    def _get_var(key: str, default: str) -> str:
-        return str(_AirflowVariable.get(key, default_var=default))
-
+from airflow.sdk import Variable
 
 # GCP & Dataform defaults (can be overridden via Airflow Variables or environment variables)
-PROJECT_ID = _get_var("GCP_PROJECT", os.environ.get("GCP_PROJECT", "httparchive"))
-DATAFORM_REGION = _get_var("DATAFORM_REGION", "us-central1")
-DATAFORM_REPOSITORY = _get_var("DATAFORM_REPOSITORY", "crawl-data")
-DATAFORM_RELEASE_CONFIG = _get_var("DATAFORM_RELEASE_CONFIG", "production")
+PROJECT_ID = str(Variable.get("GCP_PROJECT", default=os.environ.get("GCP_PROJECT", "httparchive")))
+DATAFORM_REGION = str(Variable.get("DATAFORM_REGION", default="us-central1"))
+DATAFORM_REPOSITORY = str(Variable.get("DATAFORM_REPOSITORY", default="crawl-data"))
+DATAFORM_RELEASE_CONFIG = str(Variable.get("DATAFORM_RELEASE_CONFIG", default="production"))
 
 # Pub/Sub defaults
-CRAWL_COMPLETE_SUBSCRIPTION = _get_var(
-    "CRAWL_COMPLETE_SUBSCRIPTION", "airflow-crawl-complete"
+CRAWL_COMPLETE_SUBSCRIPTION = str(
+    Variable.get("CRAWL_COMPLETE_SUBSCRIPTION", default="airflow-crawl-complete")
 )
 
 # Cloud Run export job and Cloud CDN defaults
-BIGQUERY_EXPORT_JOB = _get_var("BIGQUERY_EXPORT_JOB", "bigquery-export")
-BIGQUERY_EXPORT_REGION = _get_var("BIGQUERY_EXPORT_REGION", "us-central1")
-CDN_URL_MAP = _get_var("CDN_URL_MAP", "httparchive-load-balancer")
-CDN_HOST = _get_var("CDN_HOST", "cdn.httparchive.org")
+BIGQUERY_EXPORT_JOB = str(Variable.get("BIGQUERY_EXPORT_JOB", default="bigquery-export"))
+BIGQUERY_EXPORT_REGION = str(Variable.get("BIGQUERY_EXPORT_REGION", default="us-central1"))
+CDN_URL_MAP = str(Variable.get("CDN_URL_MAP", default="httparchive-load-balancer"))
+CDN_HOST = str(Variable.get("CDN_HOST", default="cdn.httparchive.org"))
 REPORT_API_CACHE_SETTLE_SECONDS = int(
-    _get_var("REPORT_API_CACHE_SETTLE_SECONDS", "310")
+    Variable.get("REPORT_API_CACHE_SETTLE_SECONDS", default="310")
 )
 
 DEFAULT_DAG_ARGS = {
