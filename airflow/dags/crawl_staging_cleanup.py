@@ -5,14 +5,15 @@ import logging
 import sys
 from pathlib import Path
 from typing import Any
-from airflow import DAG
-from airflow.operators.python import ShortCircuitOperator
+from airflow.sdk import DAG
+
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.google.cloud.operators.dataform import (
     DataformCreateCompilationResultOperator,
     DataformCreateWorkflowInvocationOperator,
 )
 from airflow.providers.google.cloud.sensors.dataform import DataformWorkflowInvocationStateSensor
+from airflow.providers.standard.operators.python import ShortCircuitOperator
 from google.cloud import bigquery
 from google.cloud.dataform_v1beta1 import WorkflowInvocation
 
@@ -70,7 +71,7 @@ with DAG(
         "Checks crawl_staging cleanup readiness and executes Dataform crawl_cleanup workflow"
     ),
     # 4th Tuesday falls on 22nd-28th (+ 4 days = up to 26th-31st or 1st-4th in shorter months)
-    schedule_interval="0 18 1-4,22-31 * *",
+    schedule="0 18 1-4,22-31 * *",
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,

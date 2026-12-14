@@ -5,13 +5,17 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 DAGS_DIR = Path(__file__).resolve().parent.parent / "airflow" / "dags"
 if str(DAGS_DIR) not in sys.path:
     sys.path.insert(0, str(DAGS_DIR))
 
-from common.cdn_cache import are_bigquery_exports_ready, invalidate_cdn_cache  # noqa: E402
+from common.cdn_cache import (  # noqa: E402
+    are_bigquery_exports_ready,
+    invalidate_cdn_cache,
+    wait_for_bigquery_exports_sensor,
+)
 
 
 def _make_execution(
@@ -215,6 +219,52 @@ class TestInvalidateCdnCache(unittest.TestCase):
         self.assertEqual(client.invalidate_cache.call_count, 3)
         for op in operations:
             op.result.assert_called_once_with(timeout=120)
+
+
+class TestWaitForBigQueryExportsSensor(unittest.TestCase):
+    def test_uses_xcom_fallback_without_dag_run_get_task_instance(self) -> None:
+        run_started_at = datetime(2026, 12, 8, 8, 0, 0, tzinfo=timezone.utc)
+        dag_run = SimpleNamespace(start_date=run_started_at)
+        xcom_store: dict[str, str] = {}
+
+        ti = MagicMock()
+        ti.task_id = "wait_for_bigquery_exports"
+        ti.xcom_pull.side_effect = lambda task_ids=None, key=None: xcom_store.get(key)
+        ti.xcom_push.side_effect = lambda key=None, value=None: xcom_store.__setitem__(key, value)
+
+        with patch("common.cdn_cache.are_bigquery_exports_ready", side_effect=[False, True]) as mock_ready:
+            first = wait_for_bigquery_exports_sensor(
+                project_id="httparchive",
+                region="us-central1",
+                job_name="bigquery-export",
+                settle_seconds=310,
+                dag_run=dag_run,
+                task_instance=ti,
+            )
+            second = wait_for_bigquery_exports_sensor(
+                project_id="httparchive",
+                region="us-central1",
+                job_name="bigquery-export",
+                settle_seconds=310,
+                dag_run=dag_run,
+                task_instance=ti,
+            )
+
+        self.assertFalse(first)
+        self.assertTrue(second)
+        self.assertIn("exports_check_started_at", xcom_store)
+        ti.xcom_push.assert_called_once()
+        first_call = mock_ready.call_args_list[0].kwargs
+        second_call = mock_ready.call_args_list[1].kwargs
+        self.assertEqual(first_call["run_started_at"], run_started_at)
+        self.assertEqual(
+            first_call["fallback_completed_at"],
+            datetime.fromisoformat(xcom_store["exports_check_started_at"]),
+        )
+        self.assertEqual(
+            second_call["fallback_completed_at"],
+            first_call["fallback_completed_at"],
+        )
 
 
 if __name__ == "__main__":

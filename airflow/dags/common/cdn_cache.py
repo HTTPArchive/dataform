@@ -112,13 +112,34 @@ def wait_for_bigquery_exports_sensor(
 ) -> bool:
     """Airflow PythonSensor callable that checks bigquery-export readiness for the current DAG run."""
     dag_run = context["dag_run"]
-    dataform_ti = dag_run.get_task_instance("wait_for_dataform_workflow")
-    fallback_completed_at = dataform_ti.end_date if dataform_ti else None
+    run_started_at = (
+        getattr(dag_run, "start_date", None)
+        or context.get("logical_date")
+        or datetime.now(timezone.utc)
+    )
+
+    ti = context.get("task_instance") or context.get("ti")
+    if ti is not None:
+        started_iso = ti.xcom_pull(
+            task_ids=ti.task_id,
+            key="exports_check_started_at",
+        )
+        if started_iso:
+            fallback_completed_at: Optional[datetime] = datetime.fromisoformat(started_iso)
+        else:
+            fallback_completed_at = datetime.now(timezone.utc)
+            ti.xcom_push(
+                key="exports_check_started_at",
+                value=fallback_completed_at.isoformat(),
+            )
+    else:
+        fallback_completed_at = None
+
     return are_bigquery_exports_ready(
         project_id=project_id,
         region=region,
         job_name=job_name,
-        run_started_at=dag_run.start_date,
+        run_started_at=run_started_at,
         fallback_completed_at=fallback_completed_at,
         settle_seconds=settle_seconds,
     )

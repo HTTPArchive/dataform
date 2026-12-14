@@ -34,4 +34,14 @@ jobs:
 
       - name: Sync DAGs to Composer GCS Bucket
         run: |
-          gcloud storage rsync --recursive airflow/dags/ gs://us-central1-httparchive-pip-77e1b883-bucket/dags
+          set -euo pipefail
+          DAG_GCS_PREFIX="$(gcloud composer environments describe httparchive-pipelines \
+            --location=us-central1 \
+            --project=httparchive \
+            --format='value(config.dagGcsPrefix)' \
+            --quiet)"
+          if [ -z "${DAG_GCS_PREFIX}" ]; then
+            echo "Failed to resolve Composer DAG GCS prefix" >&2
+            exit 1
+          fi
+          gcloud storage rsync --recursive airflow/dags/ "${DAG_GCS_PREFIX}"
