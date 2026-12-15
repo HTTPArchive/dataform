@@ -5,7 +5,7 @@ import logging
 import sys
 from pathlib import Path
 from typing import Any
-from airflow.sdk import DAG
+from airflow.sdk import DAG, get_current_context, task
 
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
 from airflow.providers.google.cloud.operators.dataform import (
@@ -14,7 +14,6 @@ from airflow.providers.google.cloud.operators.dataform import (
 )
 from airflow.providers.google.cloud.sensors.dataform import DataformWorkflowInvocationStateSensor
 from airflow.providers.standard.operators.python import PythonOperator, ShortCircuitOperator
-from airflow.providers.standard.sensors.python import PythonSensor
 from google.cloud import bigquery
 from google.cloud.dataform_v1beta1 import WorkflowInvocation
 
@@ -163,19 +162,24 @@ with DAG(
     )
 
     # 5. Wait for asynchronous bigquery-export Cloud Run Jobs and report-api in-memory caches
-    wait_for_bigquery_exports = PythonSensor(
+    @task.sensor(
         task_id="wait_for_bigquery_exports",
-        python_callable=wait_for_bigquery_exports_sensor,
-        op_kwargs={
-            "project_id": PROJECT_ID,
-            "region": BIGQUERY_EXPORT_REGION,
-            "job_name": BIGQUERY_EXPORT_JOB,
-            "settle_seconds": REPORT_API_CACHE_SETTLE_SECONDS,
-        },
         poke_interval=60,
         timeout=3600,
         mode="reschedule",
     )
+    def wait_for_bigquery_exports_task() -> bool:
+        """Poll bigquery-export Cloud Run Job executions and report-api cache settle time."""
+        context = get_current_context()
+        return wait_for_bigquery_exports_sensor(
+            project_id=PROJECT_ID,
+            region=BIGQUERY_EXPORT_REGION,
+            job_name=BIGQUERY_EXPORT_JOB,
+            settle_seconds=REPORT_API_CACHE_SETTLE_SECONDS,
+            **context,
+        )
+
+    wait_for_bigquery_exports = wait_for_bigquery_exports_task()
 
     # 6. Purge Cloud CDN cache so fresh data is served immediately
     purge_cdn_cache = PythonOperator(
