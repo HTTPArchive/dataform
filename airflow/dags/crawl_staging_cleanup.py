@@ -34,16 +34,67 @@ logger = logging.getLogger(__name__)
 STAGING_RETENTION_DAYS = 7
 
 CRAWL_STAGING_CLEANUP_READINESS_QUERY = f"""
-SELECT COUNT(1) > 0 AS should_run_cleanup
-FROM `{PROJECT_ID}.crawl_staging.INFORMATION_SCHEMA.PARTITIONS`
-WHERE table_name IN ('pages', 'requests', 'parsed_css')
-  AND total_rows > 0
-  AND last_modified_time <= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {STAGING_RETENTION_DAYS} DAY);
+WITH cutoff AS (
+  SELECT TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {STAGING_RETENTION_DAYS} DAY) AS ts
+),
+staging AS (
+  SELECT
+    table_name,
+    partition_id,
+    total_rows AS staging_rows,
+    last_modified_time AS staging_last_modified
+  FROM `{PROJECT_ID}.crawl_staging.INFORMATION_SCHEMA.PARTITIONS`
+  WHERE table_name IN ('pages', 'requests', 'parsed_css')
+    AND total_rows > 0
+),
+prod AS (
+  SELECT
+    table_name,
+    partition_id,
+    total_rows AS prod_rows,
+    last_modified_time AS prod_last_modified
+  FROM `{PROJECT_ID}.crawl.INFORMATION_SCHEMA.PARTITIONS`
+  WHERE table_name IN ('pages', 'requests', 'parsed_css')
+),
+evaluated AS (
+  SELECT
+    s.table_name,
+    s.staging_last_modified <= c.ts AS staging_age_ok,
+    (
+      p.prod_rows IS NOT NULL
+      AND p.prod_rows = s.staging_rows
+      AND p.prod_last_modified IS NOT NULL
+      AND p.prod_last_modified >= s.staging_last_modified
+    ) AS copied_ok,
+    (
+      p.prod_last_modified IS NOT NULL
+      AND p.prod_last_modified <= c.ts
+    ) AS copy_age_ok
+  FROM staging AS s
+  CROSS JOIN cutoff AS c
+  LEFT JOIN prod AS p
+    ON s.table_name = p.table_name
+    AND s.partition_id = p.partition_id
+),
+per_table AS (
+  SELECT
+    table_name,
+    COUNT(*) AS total_partitions,
+    COUNTIF(
+      NOT (copied_ok AND staging_age_ok AND copy_age_ok)
+      AND NOT (staging_age_ok AND NOT copied_ok)
+    ) AS waiting_count,
+    COUNTIF(staging_age_ok AND NOT copied_ok) AS stale_count
+  FROM evaluated
+  GROUP BY table_name
+)
+SELECT COUNTIF(stale_count > 0 OR (total_partitions > 0 AND waiting_count = 0)) > 0 AS should_run_cleanup
+FROM per_table;
 """
 
 
 def check_cleanup_readiness(**context: Any) -> bool:
-    """Short-circuit unless any crawl_staging partition is at least STAGING_RETENTION_DAYS old."""
+    """Short-circuit unless a crawl_staging table is ready to truncate or has stale unverified partitions."""
     logger.info("Checking if crawl_staging cleanup is ready to run...")
     hook = BigQueryHook(gcp_conn_id="google_cloud_default", use_legacy_sql=False)
     client = hook.get_client(project_id=PROJECT_ID, location="US")

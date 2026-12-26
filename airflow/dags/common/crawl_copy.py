@@ -2,10 +2,12 @@
 
 from datetime import datetime
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, Optional
 from google.cloud import bigquery
 
 logger = logging.getLogger(__name__)
+
+STAGING_TABLES = ("pages", "requests", "parsed_css")
 
 LATEST_STAGING_PARTITION_QUERY = """
 SELECT MAX(partition_id) AS partition_id
@@ -162,6 +164,39 @@ def partition_id_to_date(partition_id: str) -> str:
 
 def _get_client(project_id: str, client: Optional[bigquery.Client]) -> bigquery.Client:
     return client or bigquery.Client(project=project_id, location="US")
+
+
+def are_staging_streaming_buffers_empty(
+    project_id: str,
+    table_names: Iterable[str] = STAGING_TABLES,
+    client: Optional[bigquery.Client] = None,
+) -> bool:
+    """Return True when all crawl_staging tables have empty BigQuery streaming buffers."""
+    bq_client = _get_client(project_id, client)
+    pending = []
+    for table_name in table_names:
+        table_ref = f"{project_id}.crawl_staging.{table_name}"
+        table = bq_client.get_table(table_ref)
+        buf = getattr(table, "streaming_buffer", None)
+        if buf is None:
+            continue
+        estimated_rows = getattr(buf, "estimated_rows", None) or 0
+        estimated_bytes = getattr(buf, "estimated_bytes", None) or 0
+        oldest_entry_time = getattr(buf, "oldest_entry_time", None)
+        if estimated_rows > 0 or estimated_bytes > 0 or oldest_entry_time is not None:
+            pending.append(
+                f"{table_name}(rows={estimated_rows}, bytes={estimated_bytes}, oldest={oldest_entry_time})"
+            )
+
+    if pending:
+        logger.info(
+            "Waiting for crawl_staging streaming buffers to flush: %s",
+            ", ".join(pending),
+        )
+        return False
+
+    logger.info("All crawl_staging streaming buffers are empty.")
+    return True
 
 
 def get_latest_staging_partition(

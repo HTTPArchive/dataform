@@ -40,6 +40,7 @@ from common.config import (
     build_bq_labels,
 )
 from common.crawl_copy import (
+    are_staging_streaming_buffers_empty,
     assert_crawl_staging_pages,
     clean_crawl_pages_technologies,
     copy_crawl_partition,
@@ -137,7 +138,23 @@ with DAG(
 
     sync_psl = update_public_suffix_table()
 
-    # 3b. Verify crawl_staging.pages, copy crawl partitions (0 slots), and clean pages.technologies
+    # 3b. Wait until BigQuery streaming buffers on crawl_staging tables finish flushing
+    @task.sensor(
+        task_id="wait_for_staging_buffers",
+        poke_interval=300,
+        timeout=4 * 3600,
+        mode="reschedule",
+    )
+    def wait_for_staging_buffers_task() -> bool:
+        """Poll crawl_staging table metadata until streaming buffers are empty (0 bytes scanned)."""
+        hook = BigQueryHook(gcp_conn_id="google_cloud_default", use_legacy_sql=False)
+        client = hook.get_client(project_id=PROJECT_ID, location="US")
+        return are_staging_streaming_buffers_empty(
+            project_id=PROJECT_ID,
+            client=client,
+        )
+
+    # 3c. Verify crawl_staging.pages, copy crawl partitions (0 slots), and clean pages.technologies
     @task(task_id="verify_crawl_staging_pages")
     def verify_pages_staging() -> str:
         """Run pre-copy quality assertions on crawl_staging.pages."""
@@ -183,6 +200,7 @@ with DAG(
             labels=build_bq_labels(context),
         )
 
+    wait_for_staging_buffers = wait_for_staging_buffers_task()
     verify_pages = verify_pages_staging()
     copy_pages = copy_crawl_table.override(task_id="copy_crawl_pages")(
         "pages",
@@ -289,8 +307,9 @@ with DAG(
     (
         wait_for_crawl_complete
         >> check_crawl_condition
-        >> [sync_psl, copy_requests, copy_parsed_css, verify_pages]
+        >> [sync_psl, wait_for_staging_buffers]
     )
+    wait_for_staging_buffers >> [copy_requests, copy_parsed_css, verify_pages]
     verify_pages >> copy_pages >> clean_pages
     (
         [sync_psl, copy_requests, copy_parsed_css, clean_pages]
