@@ -13,9 +13,7 @@ const RESERVATION_CONFIG = [
   },
   {
     reservation: 'projects/httparchive/locations/US/reservations/pipeline',
-    actions: [
-      'httparchive.f1.requests_latest'
-    ]
+    actions: ['httparchive.f1.requests_latest']
   }
 ]
 
