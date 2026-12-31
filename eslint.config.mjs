@@ -29,7 +29,6 @@ export default [
         ctx: 'readonly',
         constants: 'readonly',
         reports: 'readonly',
-        reservations: 'readonly',
         descriptions: 'readonly'
       }
     },
