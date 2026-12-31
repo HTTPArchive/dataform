@@ -1,5 +1,5 @@
-// Wappalyzer tables source: https://github.com/HTTPArchive/wappalyzer/blob/main/.github/workflows/upload.yml
-;['technologies', 'categories'].forEach((table) =>
+// Wappalyzer tables source: https://github.com/HTTPArchive/wappalyzer/blob/main/cloudbuild.yaml
+;['technologies', 'categories', 'groups'].forEach((table) =>
   declare({
     schema: 'wappalyzer',
     name: table
